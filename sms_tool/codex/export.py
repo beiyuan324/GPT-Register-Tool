@@ -343,7 +343,11 @@ def _refresh_seed(
     return result
 
 
-def _refresh_with_openai_oauth(data, refresh_token, proxy=None):
+def _refresh_with_openai_oauth(data, refresh_token, proxy=None, timeout=30):
+    from ..accounts.account_identity import bind_account_identity
+    from ..transport.auth_headers import auth_impersonate, auth_user_agent
+
+    bind_account_identity(data)
     auth_base = CFG["chatgpt"].get("auth_base_url", endpoints.AUTH_BASE).rstrip("/")
     client_id = (
         str((CFG.get("chatgpt") or {}).get("codex_oauth_client_id") or "").strip()
@@ -353,6 +357,8 @@ def _refresh_with_openai_oauth(data, refresh_token, proxy=None):
     session = curl_requests.Session()
     if proxy:
         session.proxies = {"http": proxy, "https": proxy}
+    if data.get("import_source") == "password_totp":
+        session.trust_env = False
     try:
         response = session.post(
             f"{auth_base}/oauth/token",
@@ -364,10 +370,10 @@ def _refresh_with_openai_oauth(data, refresh_token, proxy=None):
             headers={
                 "Accept": "application/json",
                 "Content-Type": "application/x-www-form-urlencoded",
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/148.0.0.0 Safari/537.36",
+                "User-Agent": auth_user_agent(),
             },
-            impersonate="chrome124",
-            timeout=30,
+            impersonate=auth_impersonate(),
+            timeout=timeout,
         )
         body = response.json() if response.text else {}
     except Exception as e:

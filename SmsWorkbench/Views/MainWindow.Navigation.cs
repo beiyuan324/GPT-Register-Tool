@@ -27,6 +27,7 @@ namespace SmsWorkbench.Views
             ["inbox"] = ViewInbox,
             ["changeemail"] = ChangeEmail,
             ["setpassword"] = ChangePassword,
+            ["importexisting"] = ImportExistingAccounts,
             ["importcpa"] = ImportPaidCpa,
             ["export"] = ExportAccounts,
             ["delete"] = DeleteSelected,

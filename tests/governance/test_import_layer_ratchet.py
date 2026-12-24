@@ -654,10 +654,12 @@ def test_summary_facts_are_pinned():
         # mutual_pairs=6, minority_edges=11. The three stage slices are new sibling
         # modules inside `upi_link/` importing `payment.pp_link_helpers` and
         # `transport.endpoints` directly (tax +2 payment edges, redirect +1 transport).
-        "total_module_edges": 687,
-        "ordered_pairs": 137,
+        # 已有账号导入增加命令适配器、取消与脱敏依赖，身份准备复用代理规范化。
+        # 这是新功能实际需要的依赖；没有增加循环目录对，也不通过延迟导入隐藏它们。
+        "total_module_edges": 695,
+        "ordered_pairs": 138,
         "mutual_pairs": 6,
-        "minority_edges": 11,
+        "minority_edges": 12,
         # 2026-10-21: 188 -> 190 when the provider ports seam (providers/ports.py)
         # took over the mailbox_pool_writer and desktop_ipc imports as delayed
         # ones. Before that, 190 -> 188 when store/connection.py stopped
@@ -856,7 +858,7 @@ def test_summary_facts_are_pinned():
         # finalize function-locally reuses accounts.account_recovery
         # (relogin_chatgpt_email_account) so the frozen module-level pair is
         # unchanged; reason recorded in delayed_import_reasons.json.
-        "delayed_cross_dir_edges": 334,
+        "delayed_cross_dir_edges": 347,
         # Imports under `if TYPE_CHECKING:` never run, so they are not runtime
         # edges. 1 here since 2026-10-23: `payment/link_manager.py` declares its
         # `pay_link` re-exports type-only (the module is not a package, so the

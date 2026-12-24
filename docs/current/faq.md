@@ -92,6 +92,40 @@ python -m sms_tool --import-account-json runtime/account_json/account-cpa-202611
 `session_converter` 的 CPA 输出（`email` / `access_token` / `refresh_token` /
 `session_token` / `id_token` / `plan_type` / `expired`），单账号是对象，多账号是数组。
 
+### 使用账号、密码和 2FA 密钥导入已有账号
+
+桌面端打开 **账号管理 → 已有账号导入**，粘贴多行文本或选择 UTF-8 TXT 文件：
+
+```text
+邮箱----账号密码----2FA长期密钥
+```
+
+窗口的「网络方式」提供 **直连（默认）／固定代理／使用现有代理池**。直连忽略全局代理、
+环境代理及账号历史代理绑定；固定代理只使用填写的地址。AT 验证始终沿用本次登录的出口，
+并且不会修改其他功能的代理配置。
+
+每行一个账号，2FA 填验证器绑定时的密钥，不是六位动态验证码。窗口可设置并发数、
+取消导入，并查看每行的成功、失败或跳过原因。同邮箱重复行只执行第一条有效记录。
+
+程序通过密码和 TOTP 完成 OAuth 登录，核对返回的账号身份，再测活新 AT；
+只有 HTTP 200 验证成功才保存到本地 Session 和账号库。若服务端追加邮箱或手机验证，
+该账号会报告相应原因；其他账号继续执行。桌面导入使用的临时凭据文件在任务结束后清理。
+
+登录所用的设备 ID、指纹配置和代理绑定会随账号保存，重新读取账号或刷新 OAuth 时恢复。
+导入成功表示 OAuth AT 测活通过，不等于已经取得网页支付会话。支付接口返回 HTTP 401 时，
+导入账号会在同一出口复核 AT：测活仍有效则显示“支付会话不可用”；确认 AT 也返回 401 后，
+批量支付资格检测最多使用已保存的 OAuth Refresh Token 刷新一次，验证并保存新 AT 后再检测。
+如果刷新凭据也被服务端撤销，会保留实际失败原因，需重新授权登录。
+
+命令行也可使用同一入口：
+
+```powershell
+.\.venv\Scripts\python.exe -m sms_tool --import-existing-accounts "D:\accounts.txt" --workers 4 --existing-account-network direct
+```
+
+命令行选固定代理时使用 `--existing-account-network fixed --proxy <地址>`；选池时使用
+`--existing-account-network pool`。命令行省略网络方式参数时保持原有的代理池行为。
+
 ## 7. 注册后 10 分钟就被封
 
 看三件事，按顺序排查：

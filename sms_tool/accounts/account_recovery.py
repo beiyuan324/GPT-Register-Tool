@@ -140,12 +140,17 @@ def relogin_refresh_token_account(
         return {"ok": False, "mode": "oauth_refresh_token", "error": "missing_email"}
     from ..codex.export import _openai_refresh_token, _refresh_with_openai_oauth
 
+    if account.get("import_source") == "password_totp":
+        from .account_identity import prepare_account_identity
+
+        account = dict(account)
+        prepare_account_identity(account, proxy=proxy, config=CFG)
     _raw_auth_session: object = account.get("auth_session")
     auth_session: dict = _raw_auth_session if isinstance(_raw_auth_session, dict) else {}
     refresh_token = _openai_refresh_token(account, auth_session)
     if not refresh_token:
         return {"ok": False, "mode": "oauth_refresh_token", "error": "missing_refresh_token", "skipped": True}
-    result = _refresh_with_openai_oauth(account, refresh_token, proxy=proxy)
+    result = _refresh_with_openai_oauth(account, refresh_token, proxy=proxy, timeout=min(timeout, 30))
     if not result.get("ok"):
         return {
             "ok": False,
@@ -164,6 +169,7 @@ def relogin_refresh_token_account(
         mode="oauth_refresh_token",
         proxy=proxy,
         timeout=timeout,
+        proxy_override=account.get("import_source") == "password_totp",
     )
 
 
@@ -763,6 +769,7 @@ def _verify_and_persist_candidate(
     proxy: str | None,
     timeout: int,
     persist: bool = True,
+    proxy_override: bool = False,
 ) -> dict[str, Any]:
     email = str(candidate.get("email") or account.get("email") or "").strip().lower()
     access_token = str(candidate.get("access_token") or "").strip()
@@ -782,7 +789,10 @@ def _verify_and_persist_candidate(
             return {"ok": False, "mode": mode, "error": "auth_session_missing_email", "persisted": False}
         if authenticated_email != email:
             return {"ok": False, "mode": mode, "error": "auth_session_email_mismatch", "persisted": False}
-    probe = _probe_candidate_with_transport_retry(verified, proxy=proxy, timeout=timeout)
+    if proxy_override:
+        probe = probe_account_liveness(verified, proxy=proxy, timeout=min(timeout, 60), proxy_override=True)
+    else:
+        probe = _probe_candidate_with_transport_retry(verified, proxy=proxy, timeout=timeout)
     if int(probe.get("status_code") or 0) != 200:
         return {
             "ok": False,

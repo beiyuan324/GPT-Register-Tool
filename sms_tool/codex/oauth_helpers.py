@@ -530,7 +530,7 @@ def follow_redirects_impl(session, start_url, max_redirects, *, request_fn):
     current_url = absolute_url(endpoints.AUTH_BASE, start_url)
     response = None
     for _ in range(max_redirects):
-        if not current_url:
+        if not current_url or _has_callback_code(current_url):
             return response, current_url
         response = request_fn(
             session,

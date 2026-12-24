@@ -455,8 +455,11 @@ _save_refreshed = save_refreshed
 _session_token = session_token
 
 
-def _new_session_path(data):
+def new_session_path(data):
     directory = output_dir(CFG)
     email = (data.get("email") or "unknown").replace("+", "")
     safe_email = re.sub(r"[^a-zA-Z0-9_.@-]+", "_", email)
     return str(directory / f"session_{safe_email}_{int(time.time())}.json")
+
+
+_new_session_path = new_session_path

@@ -228,8 +228,12 @@ def probe_account_liveness(
     *,
     browser_fetch: Any = None,
     session: Any = None,
+    proxy_override: bool = False,
 ) -> dict[str, Any]:
     """Probe a saved account without relogin or persistence side effects.
+
+    ``proxy_override=True`` fixes the probe to the caller's route (empty means
+    direct), without consulting configured pools, saved affinity or environment proxies.
 
     When ``browser_fetch`` is provided, the quota probe is routed through
     the browser context's ``fetch_json`` method instead of ``curl_cffi``,
@@ -258,16 +262,20 @@ def probe_account_liveness(
     identity = bind_account_identity(account)
     # Health probes restore the registration proxy affinity so the access token
     # is presented from the same egress identity used during signup.
-    selected_proxy = select_operation_proxy_candidate(
-        account
-        if had_identity_context
-        else {key: value for key, value in account.items() if key != "identity_context"},
-        operation="liveness",
-        explicit=proxy,
-        config=CFG,
-    )
-    resolved_proxy = selected_proxy.proxy if selected_proxy else None
-    proxy_source = selected_proxy.source if selected_proxy else "direct"
+    if proxy_override:
+        resolved_proxy = proxy or None
+        proxy_source = "explicit" if resolved_proxy else "direct"
+    else:
+        selected_proxy = select_operation_proxy_candidate(
+            account
+            if had_identity_context
+            else {key: value for key, value in account.items() if key != "identity_context"},
+            operation="liveness",
+            explicit=proxy,
+            config=CFG,
+        )
+        resolved_proxy = selected_proxy.proxy if selected_proxy else None
+        proxy_source = selected_proxy.source if selected_proxy else "direct"
 
     device_id = str(identity.get("device_id") or "")
     headers = chatgpt_headers(device_id, accept="application/json")
@@ -325,23 +333,7 @@ def probe_account_liveness(
             }
 
     try:
-        if session is not None and hasattr(session, "get"):
-            req_kwargs: dict[str, Any] = {
-                "headers": headers,
-                "timeout": timeout,
-                "impersonate": auth_impersonate(),
-            }
-            if proxies and not getattr(session, "proxies", None):
-                req_kwargs["proxies"] = proxies
-            response = session.get(CODEX_USAGE_URL, **req_kwargs)
-        else:
-            response = curl_requests.get(
-                CODEX_USAGE_URL,
-                headers=headers,
-                proxies=proxies,
-                timeout=timeout,
-                impersonate=auth_impersonate(),
-            )
+        response = _request_liveness(headers, proxies, timeout, session, proxy_override)
         try:
             body = response.json()
         except Exception:
@@ -368,6 +360,21 @@ def probe_account_liveness(
             "error": error,
             "proxy_source": proxy_source,
         }
+
+
+def _request_liveness(headers, proxies, timeout, session, proxy_override):
+    request_kwargs = {"headers": headers, "timeout": timeout, "impersonate": auth_impersonate()}
+    if session is not None and hasattr(session, "get"):
+        if proxy_override:
+            session.trust_env = False
+            session.proxies = proxies or {}
+        elif proxies and not getattr(session, "proxies", None):
+            request_kwargs["proxies"] = proxies
+        return session.get(CODEX_USAGE_URL, **request_kwargs)
+    request_kwargs["proxies"] = proxies
+    if proxy_override:
+        request_kwargs["trust_env"] = False
+    return curl_requests.get(CODEX_USAGE_URL, **request_kwargs)
 
 
 def quota_result_from_payload(

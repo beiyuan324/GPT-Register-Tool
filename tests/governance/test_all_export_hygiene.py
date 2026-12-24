@@ -107,7 +107,9 @@ def test_predicate_flags_a_stdlib_class_and_function():
     import dataclasses
     from pathlib import Path as PathClass
 
-    assert ("Path", "pathlib") in _leaked_names(_Fake(Path=PathClass))
+    assert any(
+        name == "Path" and owner.split(".")[0] == "pathlib" for name, owner in _leaked_names(_Fake(Path=PathClass))
+    )
     assert ("dataclass", "dataclasses") in _leaked_names(_Fake(dataclass=dataclasses.dataclass))
 
 

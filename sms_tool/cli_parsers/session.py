@@ -36,6 +36,17 @@ def register(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--convert-output", default=None, help="Optional output path for --convert-session-json")
     parser.add_argument(
+        "--import-existing-accounts",
+        metavar="FILE",
+        help="Log in and import account----password----TOTP-secret lines from a UTF-8 text file",
+    )
+    parser.add_argument(
+        "--existing-account-network",
+        choices=["direct", "fixed", "pool"],
+        default="pool",
+        help="Network for --import-existing-accounts: direct, fixed (--proxy), or configured pool",
+    )
+    parser.add_argument(
         "--import-account-json",
         action="append",
         default=[],

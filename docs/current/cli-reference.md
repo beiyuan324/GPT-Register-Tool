@@ -54,6 +54,7 @@ are omitted.
 | `--email-file` | value | One email per line for batch operations |
 | `--email-password` | value | Mailbox password |
 | `--email-refresh-token` | value | Mailbox refresh token |
+| `--existing-account-network` | choices: `direct`, `fixed`, `pool` | Network for --import-existing-accounts: direct, fixed (--proxy), or configured pool |
 | `--export-codex-json` | — | Export paid account session as Codex JSON |
 | `--extract-payment-link` | — | Extract a protocol payment link through the unified manager |
 | `--extract-server-quota` | — | Query remaining CDK quota from the external paylink server (GET /api/cdk) and print JSON |
@@ -67,6 +68,7 @@ are omitted.
 | `--gmail-send-to` | value | Recipient list for --gmail-send, separated by comma/newline |
 | `--import-account-json` | `FILE` | Import an exported account-cpa-*.json back into the local account store (repeatable) |
 | `--import-cpa` | — | Import an existing AT-only session JSON into CPA/SUB2API |
+| `--import-existing-accounts` | `FILE` | Log in and import account----password----TOTP-secret lines from a UTF-8 text file |
 | `--import-target` | choices: `cpa`, `sub2api`, `cliproxyapi` | Target for --import-cpa and 401 re-import |
 | `--inbox-limit` | value | Max messages for --view-inbox |
 | `--init-config` | — | Create the proxy/runtime/payment config shards from config.example.json, skipping any that already exist, then exit |

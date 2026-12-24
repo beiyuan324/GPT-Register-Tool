@@ -24,6 +24,30 @@
       "reason": "deferred",
       "why": "2026-12-20 scan P1-3: broke the module-level cycle `transport.auth_headers <-> transport.tls_fingerprint` by moving the session wrapper to tls_fingerprint (with which it belongs). Importing it inside `_promotion_http_session` keeps the frozen `accounts -> transport` module-level pair count at 14, and the per-account TLS extension order is only needed when this module creates its own keep-alive session."
     },
+    "sms_tool/accounts/existing_account_import.py -> sms_tool.accounts.account_identity": {
+      "reason": "deferred",
+      "why": "批量导入按执行时的网络方式解析历史代理；defer until each worker selects its route."
+    },
+    "sms_tool/accounts/existing_account_import.py -> sms_tool.accounts.account_recovery": {
+      "reason": "deferred",
+      "why": "导入复用现有验证后保存契约；load recovery only when a worker starts, avoiding its storage and login dependencies during text parsing."
+    },
+    "sms_tool/accounts/existing_account_import.py -> sms_tool.codex.oauth": {
+      "reason": "deferred",
+      "why": "解析输入无需认证栈；load the OAuth workflow only for valid accounts submitted to a worker."
+    },
+    "sms_tool/accounts/existing_account_import.py -> sms_tool.config": {
+      "reason": "deferred",
+      "why": "文本解析保持独立于运行配置；read configuration only when a worker resolves its login identity."
+    },
+    "sms_tool/accounts/existing_account_import.py -> sms_tool.session.converter": {
+      "reason": "deferred",
+      "why": "导入成功后才需要解析身份令牌；load session conversion only on the login worker path."
+    },
+    "sms_tool/accounts/existing_account_import.py -> sms_tool.session.refresh": {
+      "reason": "deferred",
+      "why": "账号库和Session在工作线程内读取；defer storage and session recovery until an import worker executes."
+    },
     "sms_tool/accounts/password_set.py -> sms_tool.auth_flow": {
       "reason": "deferred",
       "why": "密码补设 (2026-12-13): the batch password-set workflow is a leaf reached only from --set-password; keeping its cross-package protocol, mailbox, storage and operator-output dependencies function-local preserves the frozen accounts module-level edge counts."
@@ -51,6 +75,18 @@
     "sms_tool/browser/fingerprint_pool.py -> sms_tool.proxy.entry": {
       "reason": "deferred",
       "why": "Proxy authority consolidation (2026-11-24): replaces the retired phone_proxy delayed import with proxy.entry.infer_proxy_country inside the helper so importing browser.fingerprint_pool does not grow browser -> proxy at module scope."
+    },
+    "sms_tool/codex/export.py -> sms_tool.accounts.account_identity": {
+      "reason": "deferred",
+      "why": "刷新请求需要恢复保存的设备身份；resolve identity on the refresh path without adding an eager codex to accounts dependency."
+    },
+    "sms_tool/codex/export.py -> sms_tool.transport.auth_headers": {
+      "reason": "deferred",
+      "why": "刷新沿用当前账号的UA和指纹；load header selection only when the OAuth refresh request is sent."
+    },
+    "sms_tool/codex/oauth.py -> sms_tool.accounts.account_identity": {
+      "reason": "deferred",
+      "why": "OAuth和账号恢复互相调用；bind saved account identity at login time without closing their module import cycle."
     },
     "sms_tool/codex/oauth_helpers.py -> sms_tool.mailbox.quarantine": {
       "reason": "deferred",
@@ -128,6 +164,14 @@
       "reason": "deferred",
       "why": "2026-12-20 deep scan D2: moved out of payment/capability.py into the payment-owned capability_paypal seam so payment->paypal stays one delayed edge; the PayPal probe constructs the extractor only when the method is paypal."
     },
+    "sms_tool/payment/qualification.py -> sms_tool.accounts.account_identity": {
+      "reason": "deferred",
+      "why": "支付检测使用账号保存的身份；restore identity only at the public probe boundary, keeping payment parsing independent of account workflows."
+    },
+    "sms_tool/payment/qualification.py -> sms_tool.accounts.account_liveness": {
+      "reason": "deferred",
+      "why": "只有导入账号支付401才复核AT；load the account probe only for checkout authentication failures."
+    },
     "sms_tool/payment/qualification.py -> sms_tool.config": {
       "reason": "deferred",
       "why": "支付资格 (2026-10-26, payment lane): the qualification probe is reached only by the batch/CLI. Its config/phone_proxy/proxy.routing imports are function-local so a payment-module import does not pull the proxy transport stack in, and so the frozen import-layer pairs stay flat."
@@ -156,6 +200,10 @@
       "reason": "deferred",
       "why": "支付资格 (2026-10-26, payment lane): the qualification probe is reached only by the batch/CLI. Its config/phone_proxy/proxy.routing imports are function-local so a payment-module import does not pull the proxy transport stack in, and so the frozen import-layer pairs stay flat. The egress candidate order is resolved per account inside the probe."
     },
+    "sms_tool/payment/qualification_batch.py -> sms_tool.accounts.account_recovery": {
+      "reason": "deferred",
+      "why": "确认AT失效后才刷新一次；load OAuth recovery only after an imported account has an independently verified invalid token."
+    },
     "sms_tool/payment/qualification_batch.py -> sms_tool.config": {
       "reason": "deferred",
       "why": "支付资格 batch (2026-10-26): _runtime_config() resolves CFG at call time so the payment lane does not add a module-level payment -> sms_tool edge for a value only used by the runner/preflight."
@@ -175,6 +223,10 @@
     "sms_tool/payment/qualification_batch.py -> sms_tool.proxy.routing": {
       "reason": "deferred",
       "why": "支付资格 batch (2026-10-26, payment lane): mirrors promotion_batch's deferred imports (account store, persistence marker, progress sink, egress routing). Deferring them keeps a desktop read-only start from loading the account store through this module."
+    },
+    "sms_tool/payment/qualification_batch.py -> sms_tool.session.refresh": {
+      "reason": "deferred",
+      "why": "RT恢复需合并Session身份字段；read the seed session only on the confirmed invalid token recovery path."
     },
     "sms_tool/payment/qualification_batch.py -> sms_tool.storage": {
       "reason": "deferred",

@@ -613,6 +613,8 @@ def _aggregate_label(state: str, rows: Sequence[Mapping[str, Any]]) -> str:
     if state == QUALIFICATION_EGRESS_DENIED:
         return "出口被拒"
     if state == QUALIFICATION_PROBE_FAILED:
+        if any(row.get("error_code") == "checkout_session_rejected" for row in rows):
+            return "支付会话不可用"
         # Mirror the per-method label: a risk refusal is not "检测失败". Measured
         # 2026-10-27, bo***@icloud.com failed only with ``400 unusual activity``
         # and the account badge still read 检测失败.
@@ -639,6 +641,39 @@ def _first_status(rows: Sequence[Mapping[str, Any]]) -> int:
         if status:
             return status
     return 0
+
+
+def _verify_checkout_auth(data, rows, normalized_proxy, timeout):
+    checkout_unauthorized = [
+        row for row in rows if row["state"] == QUALIFICATION_AUTH_INVALID and row["error_stage"] == "checkout_create"
+    ]
+    if (
+        data.get("import_source") == "password_totp"
+        and checkout_unauthorized
+        and _aggregate_state(rows) == QUALIFICATION_AUTH_INVALID
+    ):
+        from ..accounts.account_liveness import probe_account_liveness
+
+        auth_probe = probe_account_liveness(data, proxy=normalized_proxy, timeout=min(timeout, 30), proxy_override=True)
+        auth_status = _as_int(auth_probe.get("status_code"))
+        for row in checkout_unauthorized:
+            row["access_token_probe_status_code"] = auth_status
+            if auth_status != 401:
+                row.update(state=QUALIFICATION_PROBE_FAILED, label="检测失败")
+            if auth_status == 200 and row["http_status"] == 401:
+                row.update(
+                    state=QUALIFICATION_PROBE_FAILED,
+                    label="支付会话不可用",
+                    error_code="checkout_session_rejected",
+                    error="OAuth AT 测活有效，但网页支付接口拒绝当前会话（HTTP 401），需要网页登录会话。",
+                )
+            elif auth_status != 401 and row["http_status"] == 401:
+                row.update(
+                    state=QUALIFICATION_PROBE_FAILED,
+                    label="检测失败",
+                    error_code="checkout_auth_unconfirmed",
+                    error=f"支付接口返回 HTTP 401，AT 状态尚未确认（测活 HTTP {auth_status}）。",
+                )
 
 
 # ── public probe ─────────────────────────────────────────────────────────────
@@ -668,15 +703,16 @@ def check_payment_qualification(
     ``payment_qualification.probe_all_methods`` or the explicit argument)
     restores the full grid for diagnosis.
 
-    ``pinned_proxy`` says "``proxy`` is already the head of a caller-resolved
-    egress order, do not re-rank it". The batch sets it: it resolves the order
-    once (``qualification_batch._routing_inputs``) and then rotates through that
-    list, handing one candidate per attempt. Without it the dedicated pool —
+    ``pinned_proxy`` preserves the order resolved by ``qualification_batch._routing_inputs``:
+    the batch hands in one candidate per attempt. Without it the dedicated pool —
     promoted to ``explicit`` below — outranked the candidate, so every rotation
     re-dialled ``dedicated[0]``: ``max_proxy_attempts`` became a no-op and the
     batch row attributed the failure to an exit it never used.
     """
+    from ..accounts.account_identity import bind_account_identity
+
     data = dict(account) if isinstance(account, Mapping) else {}
+    bind_account_identity(data)
     selection = parse_method_selection(method)
     if last_eligible_only is None:
         if probe_all_methods is None:
@@ -762,6 +798,8 @@ def check_payment_qualification(
                         derived_methods.add(later)
         if last_eligible_only and stop:
             break
+
+    _verify_checkout_auth(data, rows, normalized_proxy, timeout)
 
     state = _aggregate_state(rows)
     label = _aggregate_label(state, rows)

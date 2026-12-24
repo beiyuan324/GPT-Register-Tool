@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import secrets
 from collections.abc import Mapping
 from typing import Any
 
@@ -24,6 +25,7 @@ from ..proxy.routing import (
     proxy_affinity as _proxy_affinity,
     resolve_affinity_proxy,
 )
+from ..proxy.entry import normalize_proxy_url
 from ..kernel.native_loader import NATIVE_SCALAR_TYPES as _NATIVE_SCALAR_TYPES, load_native_module
 
 _NATIVE_ACCOUNT_IDENTITY = load_native_module(
@@ -128,6 +130,34 @@ def bind_account_identity(identity_or_account: Mapping[str, Any] | None) -> dict
     device_id = str(identity.get("device_id") or "").strip()
     if device_id:
         set_fingerprint_device(device_id)
+    return identity
+
+
+def prepare_account_identity(
+    account: dict[str, Any], *, proxy: str | None, config: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """为已有账号分配一次登录身份，并将实际出口与设备信息保留到持久化数据。"""
+    from ..transport.auth_headers import current_auth_fingerprint
+
+    stored = account_identity(account)
+    proxy_url = normalize_proxy_url(proxy or "")
+    pool = (config or {}).get("proxy", {}).get("pool", [])
+    pool_index = next(
+        (index for index, value in enumerate(pool) if proxy_url and normalize_proxy_url(value) == proxy_url), -1
+    )
+    identity = create_registration_identity(
+        proxy,
+        pool_index=pool_index,
+        fingerprint_key=stored["fingerprint_key"] or current_auth_fingerprint()["name"],
+        device_id=stored["device_id"] or secrets.token_hex(16),
+        auth_session_logging_id=stored["auth_session_logging_id"],
+        account_key=stored["account_key"],
+        browser_identity=stored.get("browser_identity"),
+        config=config,
+    )
+    account["device_id"] = identity["device_id"]
+    account["identity_context"] = identity
+    bind_account_identity(account)
     return identity
 
 
@@ -281,6 +311,7 @@ __all__ = [
     "chatgpt_account_id_from_token",
     "complete_registration_identity",
     "create_registration_identity",
+    "prepare_account_identity",
     "proxy_egress_key",
     "resolve_account_proxy",
 ]

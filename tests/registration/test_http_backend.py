@@ -20,6 +20,7 @@ real preset list skip when it is absent.
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from unittest.mock import Mock, patch
 
 import pytest
@@ -291,7 +292,7 @@ def test_response_maps_onto_the_requests_shape(monkeypatch) -> None:
     session._client.response = _FakeRaw(status=422, body=b'{"error":"bad"}')
     response = session.get("https://auth.openai.com/api/accounts/authorize")
     assert response.status_code == 422
-    assert response.reason == "Unprocessable Entity"
+    assert response.reason == HTTPStatus.UNPROCESSABLE_ENTITY.phrase
     assert response.json() == {"error": "bad"}
     assert response.headers["content-type"] == "application/json"
     assert response.url.startswith("https://auth.openai.com/")

@@ -200,6 +200,11 @@ def main_early_commands(
             payload = create_payment_url_file(args.account_id or "", args.email or "", cfg)
         emit_result_fn(payload, enabled=True)
         return True
+    if getattr(args, "import_existing_accounts", None):
+        from .existing_account_import import run_existing_account_import
+
+        run_existing_account_import(args)
+        return True
     if getattr(args, "import_account_json", None):
         import_account_json_fn(args)
         return True

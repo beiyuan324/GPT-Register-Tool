@@ -21,7 +21,6 @@ promotion's ``trial_eligible``.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import threading
 import time
@@ -152,9 +151,9 @@ def refresh_payment_qualification(
     probe_all_methods: bool | None = None,
 ) -> dict[str, Any]:
     """Probe 支付资格 for saved accounts and persist the badge + state."""
-    from ..storage import get_account_record, list_paypal_accounts
+    from ..storage import get_account_payload, list_paypal_accounts
 
-    accounts = _load_accounts(emails, get_account_record=get_account_record, list_accounts=list_paypal_accounts)
+    accounts = _load_accounts(emails, get_account_payload=get_account_payload, list_accounts=list_paypal_accounts)
     selected_method = str(method or "").strip().lower().replace("-", "_") or configured_qualification_method()
     selected_country = str(country or configured_qualification_country()).strip().upper()
     run_id = uuid.uuid4().hex
@@ -310,28 +309,14 @@ def _abort_egress_unreachable(
 
 
 # ── account/probe plumbing ───────────────────────────────────────────────────
-def _load_accounts(emails, *, get_account_record, list_accounts) -> list[dict[str, Any]]:
+def _load_accounts(emails, *, get_account_payload, list_accounts) -> list[dict[str, Any]]:
     requested = [str(e or "").strip().lower() for e in (emails or []) if str(e or "").strip()]
     if not requested:
         requested = [str(row.get("email") or "").strip().lower() for row in list_accounts()]
     requested = list(dict.fromkeys(email for email in requested if email))
     accounts: list[dict[str, Any]] = []
     for email in requested:
-        record = get_account_record(email)
-        data: dict[str, Any] = {"email": email}
-        if record:
-            try:
-                data.update(json.loads(record.get("raw_json") or "{}"))
-            except Exception:
-                pass
-            data.setdefault("access_token", record.get("access_token") or "")
-            # The device id is also a column; ``raw_json`` normally carries it,
-            # but an imported record may only have the column. The Checkout
-            # Sentinel token is device-bound, so a missing id would force a fresh
-            # one and mismatch the account's session.
-            if not str(data.get("device_id") or "").strip():
-                data["device_id"] = record.get("device_id") or ""
-        accounts.append(data)
+        accounts.append(get_account_payload(email) or {"email": email})
     return accounts
 
 
@@ -433,6 +418,7 @@ def _probe_with_rotation(
     limit = min(len(ordered), configured_max_proxy_attempts())
     email = str(account.get("email") or "").strip().lower()
     probe: dict[str, Any] = {}
+    refresh_attempted = False
     for index, candidate in enumerate(ordered[:limit]):
         remaining = None if deadline is None else deadline - now()
         if remaining is not None and remaining <= 1.0:
@@ -449,19 +435,56 @@ def _probe_with_rotation(
             total=total,
             detail=f"代理 {index + 1}/{limit}",
         )
-        probe = check_payment_qualification(
-            account,
-            proxy=candidate,
-            timeout=attempt_timeout,
-            method=method,
-            country=country,
-            probe_all_methods=probe_all_methods,
-            # ``ordered`` above is the resolved egress order for this attempt
-            # (dedicated pool first, then the desktop/promotion lane), so this
-            # candidate is its head. Without the flag the probe re-promoted the
-            # dedicated pool and re-dialled ``dedicated[0]`` on every attempt.
-            pinned_proxy=True,
-        )
+        for _ in range(2):
+            remaining = None if deadline is None else deadline - now()
+            if remaining is not None and remaining <= 1.0:
+                probe = _budget_exhausted(index, limit, timeout)
+                break
+            attempt_timeout = timeout if remaining is None else max(2, min(_as_int(timeout, 45), _as_int(remaining, 0)))
+            probe = check_payment_qualification(
+                account,
+                proxy=candidate,
+                timeout=attempt_timeout,
+                method=method,
+                country=country,
+                probe_all_methods=probe_all_methods,
+                pinned_proxy=True,
+            )
+            if (
+                refresh_attempted
+                or account.get("import_source") != "password_totp"
+                or not account.get("oauth_refresh_token")
+                or probe.get("payment_qualification_state") != QUALIFICATION_AUTH_INVALID
+                or not any(row.get("access_token_probe_status_code") == 401 for row in probe.get("payment_methods", []))
+            ):
+                break
+            from ..accounts.account_recovery import relogin_refresh_token_account
+            from ..session.refresh import load_seed_session
+            from ..storage import get_account_payload
+
+            remaining = None if deadline is None else deadline - now()
+            if remaining is not None and remaining <= 1.0:
+                probe = _budget_exhausted(index, limit, timeout)
+                break
+            refresh_timeout = attempt_timeout if remaining is None else max(2, min(attempt_timeout, int(remaining)))
+            refresh_attempted = True
+            _emit(
+                run_id,
+                "oauth_refresh",
+                "running",
+                account_ref=email,
+                total=total,
+                detail="AT 失效，尝试 OAuth 刷新一次",
+            )
+            seed, _ = load_seed_session(email=email)
+            refreshed = relogin_refresh_token_account({**seed, **account}, proxy=candidate, timeout=refresh_timeout)
+            if not refreshed.get("ok"):
+                probe["oauth_refresh_error"] = str(refreshed.get("error") or "oauth_refresh_failed")
+                probe["error"] = f"{probe.get('error') or 'AT 失效'}；OAuth 刷新失败：{probe['oauth_refresh_error']}"
+                break
+            account = get_account_payload(email)
+        if refresh_attempted:
+            probe["oauth_refresh_attempted"] = True
         if isinstance(probe, dict):
             probe["proxy_index"] = index
             probe["proxy_attempts"] = index + 1

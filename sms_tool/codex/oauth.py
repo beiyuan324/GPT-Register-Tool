@@ -93,11 +93,13 @@ _NATIVE_SAFE_URL = getattr(_NATIVE_CODEX_OAUTH_JWT, "_safe_url", None)
 
 
 def _new_codex_session(proxy=None, device_id=""):
-    """Build a protocol-backend-aware session with per-account TLS permutation."""
+    """Build a protocol session; an explicit empty proxy disables environment proxies."""
     did = str(device_id or "").strip()
     if did:
         set_fingerprint_device(did)
     session = _new_protocol_session(proxy=str(proxy or ""))
+    if proxy == "":
+        session.trust_env = False
     _apply_tls_fingerprint(session, CFG)
     return session
 
@@ -164,16 +166,24 @@ def collect_codex_oauth_tokens(
     phone_pool=None,
     phone_probe_only=False,
     browser_headless: bool | None = None,
+    password_only: bool = False,
 ):
     select_auth_fingerprint(rotate=True)
     email = str(data.get("email") or "").strip().lower()
     if not email:
         return {"ok": False, "mode": "codex_oauth_pkce", "error": "missing_email"}
+    from ..accounts.account_identity import bind_account_identity, prepare_account_identity
+
+    if data.get("import_source") == "password_totp":
+        prepare_account_identity(data, proxy=proxy, config=CFG)
+    else:
+        bind_account_identity(data)
     oauth = _new_oauth_request()
     if session is None:
         session = _new_codex_session(proxy=proxy, device_id=data.get("device_id", ""))
-        import_cookie_header(session, data.get("cookie_header", ""), "chatgpt.com")
-        import_cached_auth_cookies(session)
+        if not password_only:
+            import_cookie_header(session, data.get("cookie_header", ""), "chatgpt.com")
+            import_cached_auth_cookies(session)
     elif proxy:
         session.proxies = {"http": proxy, "https": proxy}
 
@@ -202,6 +212,7 @@ def collect_codex_oauth_tokens(
             phone_pool=phone_pool,
             phone_probe_only=phone_probe_only,
             browser_headless=browser_headless,
+            password_only=password_only,
         )
         result.setdefault("mode", "codex_oauth_pkce")
         # ``login_stage`` is the one field that tells the two costs apart.
@@ -232,6 +243,7 @@ def _login_and_exchange(
     phone_pool=None,
     phone_probe_only=False,
     browser_headless: bool | None = None,
+    password_only: bool = False,
 ):
     max_restarts = 2
     for restart_attempt in range(max_restarts + 1):
@@ -285,6 +297,7 @@ def _login_and_exchange(
             phone_pool=phone_pool,
             phone_probe_only=phone_probe_only,
             browser_headless=browser_headless,
+            password_only=password_only,
         )
         if not result.get("needs_session_restart") or restart_attempt >= max_restarts:
             return result
@@ -311,6 +324,7 @@ def _run_protocol_login_stages(
     phone_pool=None,
     phone_probe_only=False,
     browser_headless: bool | None = None,
+    password_only: bool = False,
 ):
     allow_takeover = bool(force_email_otp_login or _allow_passwordless_takeover())
     stage = _detect_protocol_stage(current_url)
@@ -325,6 +339,9 @@ def _run_protocol_login_stages(
         if final.get("ok"):
             final.setdefault("protocol_stage", stage)
         return final
+
+    if password_only and stage != "password":
+        return {"ok": False, "error": f"password_login_stage_required:{stage}", "protocol_stage": stage}
 
     if (
         force_email_otp_login
@@ -393,10 +410,11 @@ def _run_protocol_login_stages(
             current_url=current_url,
             proxy=proxy,
             timeout=timeout,
-            allow_takeover=allow_takeover,
+            allow_takeover=allow_takeover and not password_only,
             phone_pool=phone_pool,
             phone_probe_only=phone_probe_only,
             browser_headless=browser_headless,
+            **({"password_only": True} if password_only else {}),
         )
     elif stage == "add_phone":
         final = _finish_authorization(
@@ -452,6 +470,7 @@ def _handle_password_stage_login(
     phone_pool,
     phone_probe_only,
     browser_headless: bool | None,
+    password_only: bool = False,
 ):
     password_result = _password_login_and_exchange(
         session=session,
@@ -464,6 +483,7 @@ def _handle_password_stage_login(
         phone_pool=phone_pool,
         phone_probe_only=phone_probe_only,
         browser_headless=browser_headless,
+        **({"password_only": True} if password_only else {}),
     )
     if password_result.get("ok"):
         password_result.setdefault("protocol_stage", "password")
@@ -675,6 +695,7 @@ def _password_login_and_exchange(
     phone_pool=None,
     phone_probe_only=False,
     browser_headless: bool | None = None,
+    password_only: bool = False,
 ):
     password = str(data.get("password") or "").strip()
     if not password:
@@ -741,6 +762,8 @@ def _password_login_and_exchange(
         }
 
     if _needs_email_otp(current_url):
+        if password_only:
+            return {"ok": False, "mode": "codex_oauth_pkce", "error": "email_verification_required"}
         email_otp_result = _complete_email_otp(session, data, did, current_url, proxy=proxy, timeout=timeout)
         if not email_otp_result.get("ok"):
             return email_otp_result
